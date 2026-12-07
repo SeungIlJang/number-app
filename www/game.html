@@ -323,6 +323,25 @@
   #help #helpRows{display:flex;flex-direction:column;align-items:center;gap:8px}
   #help #helpMore{font-size:12.5px;line-height:1.55;max-width:330px;color:#8892b0;text-align:center}
   #help b{color:#7cf6ff}
+  /* ── 📣 하단 배너 자리 비우기 ──────────────────────────────
+     AdMob 배너는 웹뷰를 줄이는 게 아니라 웹뷰 '위에' 떠서 바닥을 덮는다.
+     그래서 배너가 떠 있는 동안만 패널 바닥을 그만큼 끌어올린다.
+       --adPad = showBanner 에 넘긴 margin + 실제 배너 높이 + 여유 6px
+     배너가 없으면 0px 이라 레이아웃은 한 픽셀도 안 바뀐다.
+     ⚠️ 패널마다 padding 을 따로 손대면 또 어긋난다 — 자리 비우기는 이 블록에서만. */
+  :root{--adPad:0px}
+  #start,#over,#lb,#shop,#ranks,#daily,#help{bottom:var(--adPad)}
+  #ver{bottom:calc(6px + env(safe-area-inset-bottom,0px) + var(--adPad))}
+  /* 상점은 스크롤이 없어서 360x640 에서는 배너 없이도 '닫기'가 화면 밖으로 11px
+     잘려 있었다. 바닥을 더 끌어올리면 더 안 보이니 다른 패널처럼 스크롤을 준다. */
+  #shop{overflow-y:auto;-webkit-overflow-scrolling:touch}
+  /* 랭킹·도움말은 justify-content:center 에 overflow 가 없어서, 내용이 화면보다
+     길면 제목과 '닫기'가 같이 잘리고 스크롤로 닿을 수도 없다.
+     양 끝 auto 마진으로 센터링을 바꾸면 짧을 때는 가운데, 길 때는 위에서부터
+     쌓이고 스크롤로 닿는다. */
+  #lb,#help{justify-content:flex-start;overflow-y:auto;-webkit-overflow-scrolling:touch}
+  #lb>h1,#help>h1{margin-top:auto}
+  #lbClose,#helpClose{margin-bottom:auto}
 </style></head>
 <body>
 <div id="pbgA" class="pbg"></div><div id="pbgB" class="pbg"></div>
@@ -375,7 +394,7 @@
   </div>
   <div id="boostRow"></div>
   <div id="dailyBox"></div>
-  <div id="changelog">🆕 <b id="clVer">v4.2</b> · <span id="clNote">콤보 배수는 <b>길게 갈수록</b> 올라가요 · 🌟골든은 <b>배수 +2</b>로</span></div>
+  <div id="changelog">🆕 <b id="clVer">v4.3</b> · <span id="clNote">하단 광고가 <b>버튼을 가리지 않도록</b> 수정 · 상점·랭킹 화면 스크롤</span></div>
 </div>
 
 <div id="help" class="hidden">
@@ -466,7 +485,7 @@
   <div id="shopList"></div>
   <button class="btn" id="shopClose" style="margin-top:6px">닫기</button>
 </div>
-<div id="ver">v4.2 · 콤보 배수·골든 재조정</div>
+<div id="ver">v4.3 · 배너 가림 수정</div>
 
 <script>
 const $=id=>document.getElementById(id);
@@ -604,8 +623,27 @@ const ADS_ENABLED=true; // 광고 재개 (2026-12-04). 중단 기간이었던 20
 // → 이 스위치는 OTA 푸시만으로 적용된다. 앱 재빌드·스토어 업데이트 불필요.
 // ⚠️ AD_USE_TEST 는 UA 에 MSAdsTest 가 있을 때만 true 인데 capacitor.config.json 에
 //    appendUserAgent 설정이 없다 — 즉 모든 빌드가 실광고다. 본인 기기에서 누르지 말 것.
+// 📣 배너가 덮는 바닥 띠를 CSS 에 알려주고(--adPad) 패널들을 비켜세운다.
+// 이걸 안 하면 결과창 '한 판 더'·랭크 '닫기' 가 배너 뒤로 들어가고,
+// 그 자리를 누르면 사용자가 우리 광고를 누르게 된다(무효 트래픽).
+// ⚠️ 아래 initAdMob 의 리스너가 reserveForBanner/setAdPad 를 쓰므로 그보다 먼저 선언한다.
+// 이 게임은 adSize:'BANNER' 고정(320x50)이라 높이가 하나다. ADAPTIVE_BANNER 로
+// 바꾸면 화면 높이에 따라 32/50/90dp 로 달라지니 이 값도 같이 고쳐야 한다.
+const AD_BANNER_H=50;      // bannerAdSizeChanged 가 오면 실제값으로 교체된다
+const AD_BANNER_GUARD=6;   // 광고 가장자리에 버튼이 닿지 않게 두는 여유
+let adPad=0, bannerMargin=0;
+function setAdPad(px){ px=Math.max(0,Math.round(px||0)); if(px===adPad) return; adPad=px;
+  try{ document.documentElement.style.setProperty('--adPad', px+'px'); }catch(e){} }
+function reserveForBanner(h){ setAdPad(bannerMargin + (h||0) + AD_BANNER_GUARD); }
 let admobReady=false, adPlaying=false;
-(async function initAdMob(){ if(!ADS_ENABLED) return; try{ const C=window.Capacitor; if(C&&C.isNativePlatform&&C.isNativePlatform()&&C.Plugins&&C.Plugins.AdMob){ await C.Plugins.AdMob.initialize({initializeForTesting:AD_USE_TEST}); admobReady=true; if(state==='start') showBanner(); } }catch(e){ admobReady=false; } })();
+(async function initAdMob(){ if(!ADS_ENABLED) return; try{ const C=window.Capacitor; if(C&&C.isNativePlatform&&C.isNativePlatform()&&C.Plugins&&C.Plugins.AdMob){ await C.Plugins.AdMob.initialize({initializeForTesting:AD_USE_TEST}); admobReady=true;
+    const _A=C.Plugins.AdMob;
+    // 실제 배너 높이(dp)가 오면 비워둔 자리를 그 값으로 맞춘다. 이벤트가 안 와도
+    // showBanner 가 AD_BANNER_H 로 미리 비워놨기 때문에 가려지는 일은 없다.
+    try{ _A.addListener('bannerAdSizeChanged', sz=>{ const h=sz&&(sz.height!=null?sz.height:(sz.size&&sz.size.height)); if(h>0 && bannerShown) reserveForBanner(h); }); }catch(_e){}
+    // 재고가 없어 못 띄우면 비워둔 자리를 돌려준다 — 바닥의 빈 띠가 버그처럼 보인다.
+    try{ _A.addListener('bannerAdFailedToLoad', ()=>setAdPad(0)); }catch(_e){}
+    if(state==='start') showBanner(); } }catch(e){ admobReady=false; } })();
 function adLoading(on){ let el=document.getElementById('adLoading');
   if(!el){ if(!document.getElementById('adSpKf')){ const st=document.createElement('style'); st.id='adSpKf'; st.textContent='@keyframes sp{to{transform:rotate(360deg)}}'; document.head.appendChild(st); }
     el=document.createElement('div'); el.id='adLoading';
@@ -653,9 +691,12 @@ function safeBottomInset(){ try{ const p=document.createElement('div'); p.style.
 async function showBanner(){   // 배너 — 메뉴/결과 화면에만(플레이 중 숨김 → 오탭 방지)
   const C=window.Capacitor;
   if(!admobReady || !(C&&C.Plugins&&C.Plugins.AdMob) || bannerShown) return; const bannerId=AD_USE_TEST?AD_BANNER_TEST:AD_BANNER_REAL; if(!bannerId) return; bannerShown=true;
-  const _A=C.Plugins.AdMob; const _opt={ adId: bannerId, adSize:'BANNER', position:'BOTTOM_CENTER', margin:safeBottomInset(), isTesting:AD_USE_TEST }; try{ if(bannerCreated){ try{ await _A.resumeBanner(); }catch(_e){ await _A.showBanner(_opt); } } else { await _A.showBanner(_opt); bannerCreated=true; } }catch(e){ bannerShown=false; }
+  const _A=C.Plugins.AdMob; bannerMargin=safeBottomInset();
+  const _opt={ adId: bannerId, adSize:'BANNER', position:'BOTTOM_CENTER', margin:bannerMargin, isTesting:AD_USE_TEST };
+  reserveForBanner(AD_BANNER_H);   // 실제 높이를 기다리지 않고 먼저 비운다(리스너가 안 와도 안 가려지게)
+  try{ if(bannerCreated){ try{ await _A.resumeBanner(); }catch(_e){ await _A.showBanner(_opt); } } else { await _A.showBanner(_opt); bannerCreated=true; } }catch(e){ bannerShown=false; setAdPad(0); }
 }
-async function hideBanner(){ const C=window.Capacitor; if(!admobReady || !(C&&C.Plugins&&C.Plugins.AdMob) || !bannerShown) return; bannerShown=false; try{ await C.Plugins.AdMob.hideBanner(); }catch(e){} }
+async function hideBanner(){ const C=window.Capacitor; if(!admobReady || !(C&&C.Plugins&&C.Plugins.AdMob) || !bannerShown) return; bannerShown=false; setAdPad(0); try{ await C.Plugins.AdMob.hideBanner(); }catch(e){} }
 // ── 랭킹 ──
 // 🌐 전세계 랭킹: 아래 FB_CONFIG를 Firebase 콘솔 값으로 채우면 자동 활성화(비어있으면 로컬 Top-10로 동작)
 // 갤로그의 귀환과 같은 Firebase 프로젝트 재사용(컬렉션은 number_lb)
